@@ -2,7 +2,20 @@
 
 Verify one PSI admission record with nothing but the kit and the public key you pin. No gate, no package, no accounts.
 
-## For real use: pick the file named by its hash
+## For real use: read LATEST.txt, then fetch the file it names
+
+`LATEST.txt` is a pointer, not the kit. Its first line is a checksum line naming the current version, so it is both readable by a person and usable by `sha256sum`:
+
+    BASE=https://github.com/toolstackdev658/psi-verify-kit/releases/download/latest
+    curl -sLO $BASE/LATEST.txt
+    F=$(awk '/^[0-9a-f]{64}  /{print $2}' LATEST.txt)
+    V=${F#psi-verify-kit-}; V=${V%.tgz}
+    curl -sLO $BASE/$F
+    curl -sLO $BASE/SHA256SUMS-$V
+    sha256sum -c SHA256SUMS-$V
+    tar xzf $F && cd psi-verify-kit
+
+`LATEST.txt` is the only mutable thing in this release, and it is allowed to lag: if it names the previous version you get a real, verifiable version, just not the newest. It never names a file that does not exist, and the file it names is never replaced.
 
 Each version is published under its own name and is never replaced. The name carries the first eight characters of the file's sha256, so the name is a claim you can check:
 
@@ -25,7 +38,9 @@ Each version has its own `SHA256SUMS-<version>` beside it:
     sha256sum -c SHA256SUMS-$V
     tar xzf psi-verify-kit-$V.tgz && cd psi-verify-kit
 
-## `latest` is a shortcut, not a pin
+## `psi-verify-kit.tgz` is a shortcut, not a pin
+
+**shortcut, not a pin — it can serve the previous version for about 90 seconds after a change. Never use it in anything that has to verify.**
 
 `psi-verify-kit.tgz` and `SHA256SUMS` always point at the newest version, but the name stays the same while the contents change. After every update the tarball behind the fixed name keeps serving the previous version while the name has already been repointed: measured at 93 seconds, sampled every 3 seconds after an upload. A fresh download in that window fails `sha256sum -c` and looks corrupt when it is not. No checksum file can close this: the fixed name carries one hash and the CDN serves two contents, and a line per published version does not help because the line for `psi-verify-kit.tgz` itself cannot be true of both. For anything you will rely on, use the hash-named file above.
 
