@@ -8,7 +8,8 @@ Each version is published under its own name and is never replaced. The name car
 
 | version | file | sha256 | published |
 | --- | --- | --- | --- |
-| 72799718 | `psi-verify-kit-72799718.tgz` | `72799718cd4f20f4cc0a879710e2a6f413fdc26c66adfe1f31a038c5307fce47` | 2026-12-16 12:18 |
+| 83daa125 | `psi-verify-kit-83daa125.tgz` | `83daa125392e04ab250a519dcc407c5ba66a14bd983de7f29b6dc271cacaef10` | 2026-12-16 12:48 |
+| 72799718 | `psi-verify-kit-72799718.tgz` | `72799718cd4f20f4cc0a879710e2a6f413fdc26c66adfe1f31a038c5307fce47` | 2026-12-16 12:18 (superseded by 83daa125; the revocation fix landed here) |
 | 2b5795bd | `psi-verify-kit-2b5795bd.tgz` | `2b5795bd9a276e28357f23b1d0f73dc05737d7f2b521643ea376e342fe7b560d` | 2026-12-16 12:16 |
 | c26bc965 | `psi-verify-kit-c26bc965.tgz` | `c26bc965af126ee1ac0a1a4cd62033b31663e659c61ab1cdc8212382d6dd2588` | 2026-12-16 12:15 |
 | fac8c8e4 | `psi-verify-kit-fac8c8e4.tgz` | `fac8c8e42b46e16220a2b697aed17eebdca3427db681d196576e223e7b5a8d41` | 2026-12-16 11:59 |
@@ -18,7 +19,7 @@ Each version is published under its own name and is never replaced. The name car
 Each version has its own `SHA256SUMS-<version>` beside it:
 
     BASE=https://github.com/toolstackdev658/psi-verify-kit/releases/download/latest
-    V=72799718
+    V=83daa125
     curl -sLO $BASE/psi-verify-kit-$V.tgz
     curl -sLO $BASE/SHA256SUMS-$V
     sha256sum -c SHA256SUMS-$V
