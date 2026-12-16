@@ -2,15 +2,31 @@
 
 Verify one PSI admission record with nothing but the kit and the public key you pin. No gate, no package, no accounts.
 
-Download the latest kit (stable link, no login - the same URL carries the newest kit):
+## For real use: pick the file named by its hash
 
-    https://github.com/toolstackdev658/psi-verify-kit/releases/download/latest/psi-verify-kit.tgz
-    https://github.com/toolstackdev658/psi-verify-kit/releases/download/latest/SHA256SUMS
+Each version is published under its own name and is never replaced. The name carries the first eight characters of the file's sha256, so the name is a claim you can check:
 
-    sha256sum -c SHA256SUMS
-    tar xzf psi-verify-kit.tgz && cd psi-verify-kit
+| version | file | sha256 | published |
+| --- | --- | --- | --- |
+| 72799718 | `psi-verify-kit-72799718.tgz` | `72799718cd4f20f4cc0a879710e2a6f413fdc26c66adfe1f31a038c5307fce47` | 2026-12-16 12:18 |
+| 2b5795bd | `psi-verify-kit-2b5795bd.tgz` | `2b5795bd9a276e28357f23b1d0f73dc05737d7f2b521643ea376e342fe7b560d` | 2026-12-16 12:16 |
+| c26bc965 | `psi-verify-kit-c26bc965.tgz` | `c26bc965af126ee1ac0a1a4cd62033b31663e659c61ab1cdc8212382d6dd2588` | 2026-12-16 12:15 |
+| fac8c8e4 | `psi-verify-kit-fac8c8e4.tgz` | `fac8c8e42b46e16220a2b697aed17eebdca3427db681d196576e223e7b5a8d41` | 2026-12-16 11:59 |
+| bec084ad | `psi-verify-kit-bec084ad.tgz` | `bec084ad0c9c536606a7e97536a89ca36c93cb23594b328a642fd4af3febf627` | 2026-12-16 11:56 |
+| c899a6aa | `psi-verify-kit-c899a6aa.tgz` | `c899a6aa1aafc5441726261cbfe693e958d3f7801911486b0509ce16848b300f` | 2026-12-16 11:52 |
 
-Six files: README.md, verify_record.py, _ed25519.py, example-v2-identity-chain.json, r94-admission-record.json, revocations.json.
+Each version has its own `SHA256SUMS-<version>` beside it:
+
+    BASE=https://github.com/toolstackdev658/psi-verify-kit/releases/download/latest
+    V=72799718
+    curl -sLO $BASE/psi-verify-kit-$V.tgz
+    curl -sLO $BASE/SHA256SUMS-$V
+    sha256sum -c SHA256SUMS-$V
+    tar xzf psi-verify-kit-$V.tgz && cd psi-verify-kit
+
+## `latest` is a shortcut, not a pin
+
+`psi-verify-kit.tgz` and `SHA256SUMS` always point at the newest version, but the name stays the same while the contents change. After every update there is roughly a one-minute window in which the tarball and the checksum file can be served from different versions, so a fresh download can fail `sha256sum -c` and look corrupt when it is not. For anything you will rely on, use the hash-named file above.
 
 First command (schema 2, full identity chain) - exits 0:
 
