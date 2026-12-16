@@ -8,8 +8,8 @@ Each version is published under its own name and is never replaced. The name car
 
 | version | file | sha256 | published |
 | --- | --- | --- | --- |
-| 83daa125 | `psi-verify-kit-83daa125.tgz` | `83daa125392e04ab250a519dcc407c5ba66a14bd983de7f29b6dc271cacaef10` | 2026-12-16 12:48 |
-| 72799718 | `psi-verify-kit-72799718.tgz` | `72799718cd4f20f4cc0a879710e2a6f413fdc26c66adfe1f31a038c5307fce47` | 2026-12-16 12:18 (superseded by 83daa125; the revocation fix landed here) |
+| 83daa125 | `psi-verify-kit-83daa125.tgz` | `83daa125392e04ab250a519dcc407c5ba66a14bd983de7f29b6dc271cacaef10` | 2026-12-16 12:48 — carries the revocation fix: without a list it prints "revocation not checked" |
+| 72799718 | `psi-verify-kit-72799718.tgz` | `72799718cd4f20f4cc0a879710e2a6f413fdc26c66adfe1f31a038c5307fce47` | 2026-12-16 12:18 — superseded; prints a bare VERIFIED when no revocation list is passed |
 | 2b5795bd | `psi-verify-kit-2b5795bd.tgz` | `2b5795bd9a276e28357f23b1d0f73dc05737d7f2b521643ea376e342fe7b560d` | 2026-12-16 12:16 |
 | c26bc965 | `psi-verify-kit-c26bc965.tgz` | `c26bc965af126ee1ac0a1a4cd62033b31663e659c61ab1cdc8212382d6dd2588` | 2026-12-16 12:15 |
 | fac8c8e4 | `psi-verify-kit-fac8c8e4.tgz` | `fac8c8e42b46e16220a2b697aed17eebdca3427db681d196576e223e7b5a8d41` | 2026-12-16 11:59 |
@@ -27,13 +27,14 @@ Each version has its own `SHA256SUMS-<version>` beside it:
 
 ## `latest` is a shortcut, not a pin
 
-`psi-verify-kit.tgz` and `SHA256SUMS` always point at the newest version, but the name stays the same while the contents change. After every update there is roughly a one-minute window in which the tarball and the checksum file can be served from different versions, so a fresh download can fail `sha256sum -c` and look corrupt when it is not. For anything you will rely on, use the hash-named file above.
+`psi-verify-kit.tgz` and `SHA256SUMS` always point at the newest version, but the name stays the same while the contents change. After every update the tarball behind the fixed name keeps serving the previous version while the name has already been repointed: measured at 93 seconds, sampled every 3 seconds after an upload. A fresh download in that window fails `sha256sum -c` and looks corrupt when it is not. No checksum file can close this: the fixed name carries one hash and the CDN serves two contents, and a line per published version does not help because the line for `psi-verify-kit.tgz` itself cannot be true of both. For anything you will rely on, use the hash-named file above.
 
 First command (schema 2, full identity chain) - exits 0:
 
     ./verify_record.py --record example-v2-identity-chain.json \
         --public-key 0602eaeca0f896f39098a087b402bba81531d167406894681cbae6cdf4a7a5a3 \
-        --issuer-key 8e97a66d18b799129f0577dc1dd268c603c0b78a0dedc1041c3f01a70b3e8f31
+        --issuer-key 8e97a66d18b799129f0577dc1dd268c603c0b78a0dedc1041c3f01a70b3e8f31 \
+        --revocations revocations.json
 
 Schema 1 (legacy: a key fingerprint and nothing else, so it cannot say who):
 
