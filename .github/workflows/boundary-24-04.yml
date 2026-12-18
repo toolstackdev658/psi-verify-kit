@@ -134,7 +134,7 @@ jobs:
           git checkout -q -B "$BRANCH_OUT"
           git add -f ci/last-run-boundary.log ci/last-run-boundary.txt
           if git commit -q -m "boundary leg on ubuntu-24.04: $(tr '\n' ' ' < ci/last-run-boundary.txt)"; then
-            git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
+            git push -q -f "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
           else
             echo "nothing to commit"
           fi
