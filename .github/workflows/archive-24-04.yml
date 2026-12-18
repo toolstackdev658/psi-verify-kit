@@ -82,16 +82,21 @@ jobs:
         run: |
           set +e
           cd tree
+          echo "=== sysctl before"
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "absent"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>&1 | tail -3
+          echo "SYSCTL_EXIT=$?"
+          echo "=== sysctl after"
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "absent"
           OUT=$(python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print(sandbox.available())" 2>&1 | tail -3)
           echo "available=$OUT"
           case "$OUT" in
-            "(True"*) echo "BOUNDARY_OK" ;;
-            *) echo "BOUNDARY_UNAVAILABLE: this runner cannot build the jail, so measure.py will count boundary tests as failures. Re-dispatch for a different runner instance." ;;
+            "(True"*) echo "BOUNDARY_OK"; echo "ok=1" >> "$GITHUB_OUTPUT" ;;
+            *) echo "BOUNDARY_UNAVAILABLE: this runner cannot build the jail even after the sysctl, so measure.py would count boundary tests as failures. Not measuring here."; echo "ok=0" >> "$GITHUB_OUTPUT" ;;
           esac
-          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "apparmor sysctl absent"
 
       - name: Measure, then archive
-        if: ${{ !cancelled() }}
+        if: steps.boundary.outputs.ok == '1'
         run: |
           set +e
           cd tree
