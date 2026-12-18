@@ -148,6 +148,22 @@ jobs:
           echo "=== git status (everything the run changed)"
           git status --porcelain | head -20
 
+      - name: Pack the archive with tar, dotfiles included
+        if: always()
+        run: |
+          cd tree/release/archive 2>/dev/null || exit 0
+          V="${{ inputs.version }}"
+          if [ -d "$V" ]; then
+            tar czf "/tmp/$V.tgz" "$V"
+            echo "tgz: $(stat -c%s "/tmp/$V.tgz") bytes"
+            echo "tgz sha256: $(sha256sum "/tmp/$V.tgz" | cut -d' ' -f1)"
+            echo "files inside the tgz: $(tar tzf "/tmp/$V.tgz" | grep -vc '/$')"
+            echo "dotfiles inside the tgz:"
+            tar tzf "/tmp/$V.tgz" | grep -E '/\.' | head -5
+          else
+            echo "no archive directory to pack"
+          fi
+
       - name: Upload the archive and the logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -155,7 +171,8 @@ jobs:
           name: archive-${{ inputs.version }}
           retention-days: 1
           if-no-files-found: warn
+          include-hidden-files: true
           path: |
-            tree/release/archive/${{ inputs.version }}
+            /tmp/${{ inputs.version }}.tgz
             /tmp/measure.log
             /tmp/archive.log
