@@ -186,6 +186,34 @@ jobs:
           for f in ci/derived-syscalls.txt ci/derived-strace-true.log ci/derived-strace-python.log ci/last-run.json ci/last-run-tests.log ci/last-run-approvals.log "ci/runs/${stamp}-${short}.json"; do
             [ -f "$f" ] && git add -f "$f"
           done
+          sed -e 's/^          //' > /tmp/index.py <<'PY'
+          import json, glob, os
+          rows = []
+          for p in sorted(glob.glob("ci/runs/*.json")):
+              name = os.path.basename(p)
+              if name == "index.json":
+                  continue
+              try:
+                  d = json.load(open(p))
+              except Exception as e:
+                  rows.append({"file": name, "error": str(e)})
+                  continue
+              s = (d.get("suites") or {}).get("tests") or {}
+              rows.append({"file": name, "measured_commit": d.get("commit"), "ran": s.get("ran"),
+                           "ok": d.get("ok"), "known_red_count": d.get("known_red_count"),
+                           "undeclared": len(d.get("undeclared_reds") or []),
+                           "tree_sha256": d.get("tree_sha256"), "withdrawn": bool(d.get("withdrawn"))})
+          note = ("Every file here is one measurement. The commit that matters is measured_commit inside the file, "
+                  "never the filename and never a run's head_sha: on toolstackdev658/psi-verify-kit a run's head_sha "
+                  "is the workflow commit in that public repository, not the private tree the run measured. The "
+                  "measured tree is recorded here and in each run log as tree_commit. ci/last-run.json at the branch "
+                  "root is only the newest record; this index is the history.")
+          json.dump({"_note": note, "count": len(rows), "records": rows},
+                    open("ci/runs/index.json", "w"), indent=1, ensure_ascii=False)
+          print("index rows", len(rows))
+          PY
+          python3 /tmp/index.py
+          git add -f ci/runs/index.json
           if git commit -q -m "record for $(git rev-parse --short HEAD) on ubuntu-24.04"; then
             git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
           else
