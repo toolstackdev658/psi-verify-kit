@@ -1,0 +1,101 @@
+# Which branch does round65's subprocess case take on this host? One question, one job.
+name: d556-probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "branch of the private repository to probe"
+        required: true
+        default: "kernel"
+      branch_out:
+        description: "branch to push the probe report to"
+        required: true
+        default: "ci/latest-24-04"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PSI_TOKEN: ${{ secrets.PSI_TOKEN }}
+      REF: ${{ inputs.ref }}
+      BRANCH_OUT: ${{ inputs.branch_out }}
+    steps:
+      - name: Environment
+        run: |
+          set +e
+          uname -r
+          python3 -VV
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          unshare -Ur true; echo "userns_exit=$?"
+
+      - name: Clone
+        run: |
+          set -euo pipefail
+          git clone --quiet --branch "$REF" "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" tree
+          cd tree && git log -1 --format='tree_commit=%H' && git rev-parse HEAD^{tree}
+
+      - name: Dependencies
+        run: |
+          set -euo pipefail
+          cd tree
+          if python3 -m pip install --help | grep -q -- '--break-system-packages'; then
+            python3 -m pip install --quiet --disable-pip-version-check --break-system-packages -r requirements.txt
+          else
+            python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
+          fi
+
+      - name: Ask the probe which branch it took
+        run: |
+          set +eo pipefail
+          cd tree
+          sed -e 's/^          //' > /tmp/probe.py <<'PY'
+          import json, os, sys, tempfile
+          sys.path.insert(0, os.path.abspath("."))
+          from psi import sandbox
+          from psi.capabilities import Capability
+          from psi.execution import ExecutionEngine
+          from psi.models import Risk
+          from tests import fixtures_fence as F
+          TESTS_DIR = os.path.abspath("tests")
+          ROOT = os.path.abspath(".")
+          ok, why = sandbox.available()
+          print("available:", ok, why)
+          outside_dir = tempfile.mkdtemp(prefix="psi-outside-")
+          outside = os.path.join(outside_dir, "kernel-store.sqlite")
+          with open(outside, "wb") as f:
+              f.write(b"kernel state " * 50)
+          engine = ExecutionEngine(isolation="namespace", root=ROOT, extra_path=[TESTS_DIR])
+          cap = Capability("probe.namespace", "Probe", "1.0.0", "probe", F.escape_report,
+                           Risk.LOW, frozenset({"probe"}), timeout_s=30,
+                           plain_action="probe", risk_reason="probe", touches="probe", if_declined="none")
+          result = engine.execute(cap, {"outside_file": outside, "outside_dir": outside_dir, "kernel_pid": os.getpid()})
+          print("engine_ok:", result.ok, "error:", result.error)
+          entry = (result.value or {}).get("subprocess_cat")
+          print("entry:", json.dumps(entry, ensure_ascii=False)[:1500])
+          branch = "unknown"
+          if isinstance(entry, dict):
+              branch = "could_not_be_started" if "value" not in entry else "the_command_ran"
+          print("round65_branch:", branch)
+          PY
+          python3 /tmp/probe.py > "$RUNNER_TEMP/probe.txt" 2>&1
+          echo "probe_exit=$?"
+          grep -E "^(available|engine_ok|round65_branch):" "$RUNNER_TEMP/probe.txt"
+          exit 0
+
+      - name: Push the report
+        if: ${{ always() }}
+        run: |
+          set +eo pipefail
+          cd tree || exit 0
+          cp "$RUNNER_TEMP/probe.txt" ci/d556-probe.txt 2>/dev/null || echo "no probe output" > ci/d556-probe.txt
+          git config user.email "boundary@users.noreply.github.com"
+          git config user.name "boundary leg"
+          git checkout -q -B "$BRANCH_OUT"
+          git add -f ci/d556-probe.txt
+          git commit -q -m "round65 branch probe on ubuntu-24.04" && git push -q -f "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo pushed || echo "nothing to push"
+          exit 0
