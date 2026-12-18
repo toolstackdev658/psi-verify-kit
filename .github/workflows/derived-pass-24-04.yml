@@ -74,32 +74,62 @@ jobs:
             log="$RUNNER_TEMP/st-${tag}.log"
             child="$(grep -F "execve(\"${target}\"" "$log" | grep -F '= 0' | awk '{print $1}' | tail -1)"
             echo "${tag}_child_pid=${child:-none}"
-            awk -v p="$child" '$1==p' "$log" | grep -oE '^[0-9]+ +[a-zA-Z_0-9]+\(' | awk '{print $2}' | tr -d '(' | sort | uniq -c | awk '{print $2" "$1}' | sort > "$RUNNER_TEMP/used-${tag}.txt"
-            echo -n "${tag}_child_distinct="; wc -l < "$RUNNER_TEMP/used-${tag}.txt"
+            awk -v p="$child" -v tgt="$target" -v out="$RUNNER_TEMP" -v tag="$tag" '
+              $1==p {
+                name=$2; sub(/\(.*/,"",name);
+                if (name ~ /^[a-z][a-z_0-9]*$/) {
+                  if (seen) { after[name]++ } else { before[name]++ }
+                }
+                if ($0 ~ /execve\(/ && index($0, tgt) && $0 ~ /= 0/) { seen=1 }
+              }
+              END {
+                for (n in after)  print n" "after[n]  > (out"/after-"tag".txt")
+                for (n in before) print n" "before[n] > (out"/before-"tag".txt")
+              }' "$log"
+            echo -n "${tag}_child_exec_distinct="; wc -l < "$RUNNER_TEMP/after-${tag}.txt"
+            echo -n "${tag}_before_exec_distinct="; wc -l < "$RUNNER_TEMP/before-${tag}.txt"
           done
-          cat "$RUNNER_TEMP/used-true.txt" "$RUNNER_TEMP/used-python.txt" | awk '{c[$1]+=$2} END {for (n in c) print n" "c[n]}' | sort > "$RUNNER_TEMP/used-both.txt"
-          comm -23 <(awk '{print $1}' "$RUNNER_TEMP/used-both.txt" | sort -u) "$RUNNER_TEMP/allow.txt" > "$RUNNER_TEMP/missing.txt"
-          comm -13 <(awk '{print $1}' "$RUNNER_TEMP/used-both.txt" | sort -u) "$RUNNER_TEMP/allow.txt" > "$RUNNER_TEMP/unused.txt"
+          cat "$RUNNER_TEMP/after-true.txt" "$RUNNER_TEMP/after-python.txt" | awk '{c[$1]+=$2} END {for (n in c) print n" "c[n]}' | sort > "$RUNNER_TEMP/after-both.txt"
+          cat "$RUNNER_TEMP/before-true.txt" "$RUNNER_TEMP/before-python.txt" | awk '{c[$1]+=$2} END {for (n in c) print n" "c[n]}' | sort > "$RUNNER_TEMP/before-both.txt"
+          comm -23 <(awk '{print $1}' "$RUNNER_TEMP/after-both.txt" | sort -u) "$RUNNER_TEMP/allow.txt" > "$RUNNER_TEMP/missing.txt"
+          comm -13 <(awk '{print $1}' "$RUNNER_TEMP/after-both.txt" | sort -u) "$RUNNER_TEMP/allow.txt" > "$RUNNER_TEMP/unused.txt"
           {
-            echo "# child syscalls, both jailed runs, at $(git rev-parse HEAD)"
-            echo "## per run, name and count"
+            echo "# child syscalls at $(git rev-parse HEAD)"
+            echo "# Two sets, never to be read as one:"
+            echo "#   (a) what the child asks for AFTER it execs the target - this is the worker's set"
+            echo "#   (b) what the forked pid asks for BEFORE the exec - this is the launcher building the jail"
+            echo
+            echo "## (a) after the exec, per run, name and count"
             echo "--- /bin/true"
-            cat "$RUNNER_TEMP/used-true.txt"
+            sort "$RUNNER_TEMP/after-true.txt"
             echo "--- /usr/bin/python3 -c print(42)"
-            cat "$RUNNER_TEMP/used-python.txt"
-            echo "## merged across both, name and count"
-            cat "$RUNNER_TEMP/used-both.txt"
-            echo "## used by the child and NOT in WORKER_ALLOW ($(wc -l < "$RUNNER_TEMP/missing.txt"))"
+            sort "$RUNNER_TEMP/after-python.txt"
+            echo "## (a) merged across both runs, name and count"
+            cat "$RUNNER_TEMP/after-both.txt"
+            echo "## (a) used after the exec and NOT in WORKER_ALLOW ($(wc -l < "$RUNNER_TEMP/missing.txt"))"
             cat "$RUNNER_TEMP/missing.txt"
-            echo "## in WORKER_ALLOW and not used by the child ($(wc -l < "$RUNNER_TEMP/unused.txt"))"
+            echo "## (a) in WORKER_ALLOW and not used after the exec ($(wc -l < "$RUNNER_TEMP/unused.txt"))"
             cat "$RUNNER_TEMP/unused.txt"
-            echo "## EPERM lines in the child traces"
+            echo
+            echo "## (b) before the exec, the launcher building the jail, name and count"
+            echo "--- /bin/true run"
+            sort "$RUNNER_TEMP/before-true.txt"
+            echo "--- python run"
+            sort "$RUNNER_TEMP/before-python.txt"
+            echo "## (b) merged, name only"
+            awk '{print $1}' "$RUNNER_TEMP/before-both.txt" | sort -u | tr '\n' ' '; echo
+            echo
+            echo "## EPERM lines in the traces (both sets)"
             grep -h EPERM "$RUNNER_TEMP/st-true.log" "$RUNNER_TEMP/st-python.log" || echo "none"
           } > "$RUNNER_TEMP/derived-syscalls.txt"
-          echo -n "child_distinct_both="; wc -l < "$RUNNER_TEMP/used-both.txt"
-          echo -n "missing_from_allow="; wc -l < "$RUNNER_TEMP/missing.txt"
-          echo -n "missing_names="; tr '\n' ' ' < "$RUNNER_TEMP/missing.txt"; echo
-          echo -n "allow_unused="; wc -l < "$RUNNER_TEMP/unused.txt"
+          echo -n "child_exec_true_distinct="; wc -l < "$RUNNER_TEMP/after-true.txt"
+          echo -n "child_exec_python_distinct="; wc -l < "$RUNNER_TEMP/after-python.txt"
+          echo -n "child_exec_merged_distinct="; wc -l < "$RUNNER_TEMP/after-both.txt"
+          echo -n "child_exec_missing_from_allow="; wc -l < "$RUNNER_TEMP/missing.txt"
+          echo -n "child_exec_missing_names="; tr '\n' ' ' < "$RUNNER_TEMP/missing.txt"; echo
+          echo -n "child_exec_allow_unused="; wc -l < "$RUNNER_TEMP/unused.txt"
+          echo -n "pre_exec_jail_building_distinct="; wc -l < "$RUNNER_TEMP/before-both.txt"
+          echo -n "pre_exec_jail_building_names="; awk '{print $1}' "$RUNNER_TEMP/before-both.txt" | sort -u | tr '\n' ' '; echo
           exit 0
 
       - name: The suites at this commit
