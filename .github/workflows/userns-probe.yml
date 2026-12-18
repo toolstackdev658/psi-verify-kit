@@ -32,21 +32,17 @@ jobs:
             python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
           fi
 
-      - name: Probe the jail builder
+      - name: Probe available() both ways
         run: |
           set +e
           cd tree
-          echo "=== host"
-          id -u; uname -r
-          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "apparmor_restrict_unprivileged_userns: absent"
-          cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo "unprivileged_userns_clone: absent"
-          echo "=== A: bare"
-          python3 -c 'import sys;sys.path.insert(0,".");from psi.sandbox import _build_userns;print(repr(_build_userns()))' 2>&1 | tail -15
-          echo "A_EXIT=${PIPESTATUS[0]}"
-          echo "=== B: measure.py environment (fresh TMPDIR/TEMP/TMP)"
+          echo "=== 1: PYTHONPATH=. PYTHONUNBUFFERED=1"
+          PYTHONPATH=. PYTHONUNBUFFERED=1 python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print(sandbox.available())" 2>&1 | tail -10
+          echo "ONE_EXIT=${PIPESTATUS[0]}"
+          echo "=== 2: fresh TMPDIR only"
           TMPRUN=$(mktemp -d)
-          TMPDIR=$TMPRUN TEMP=$TMPRUN TMP=$TMPRUN python3 -c 'import sys;sys.path.insert(0,".");from psi.sandbox import _build_userns;print(repr(_build_userns()))' 2>&1 | tail -15
-          echo "B_EXIT=${PIPESTATUS[0]}"
+          TMPDIR=$TMPRUN python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print(sandbox.available())" 2>&1 | tail -10
+          echo "TWO_EXIT=${PIPESTATUS[0]}"
           rm -rf "$TMPRUN"
-          echo "=== C: availability helpers in psi.sandbox"
-          python3 -c 'import sys;sys.path.insert(0,".");import psi.sandbox as s;print([n for n in dir(s) if "user" in n.lower() or "jail" in n.lower() or "bound" in n.lower()])' 2>&1 | tail -5
+          echo "=== 3: what available() reads"
+          python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; import inspect; print(inspect.getsource(sandbox.available))" 2>&1 | tail -40
