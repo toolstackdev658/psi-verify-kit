@@ -54,6 +54,17 @@ jobs:
           git log -1 --format='tree_commit=%H ref=%s'
           git status --porcelain | head -5
 
+      - name: Dependencies
+        run: |
+          set -euo pipefail
+          cd tree
+          if python3 -m pip install --help | grep -q -- '--break-system-packages'; then
+            python3 -m pip install --quiet --disable-pip-version-check --break-system-packages -r requirements.txt
+          else
+            python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
+          fi
+          python3 -c "import cryptography, yaml; print('cryptography', cryptography.__version__, 'pyyaml', yaml.__version__)"
+
       - name: Measure, then archive
         run: |
           set +e
