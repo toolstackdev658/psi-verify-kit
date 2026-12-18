@@ -79,19 +79,28 @@ jobs:
           log="$RUNNER_TEMP/boundary.log"
           : > "$log"
           mkdir -p /tmp/jail
+          probe() {
+            name="$1"; shift
+            echo "=== probe $name"
+            PYTHONPATH=. python3 -m psi.sandbox --jail /tmp/jail --code . -- "$@"
+            echo "=== probe $name exit=$?"
+          }
           {
             echo "=== available()"
             PYTHONPATH=. python3 -c 'from psi.sandbox import available; print(available())'
-            echo "=== probe"
+            echo "=== sandbox --probe"
             PYTHONPATH=. python3 -m psi.sandbox --probe
-            echo "=== jail probe: /bin/sh -c echo HELLO"
-            PYTHONPATH=. python3 -m psi.sandbox --jail /tmp/jail --code . -- /bin/sh -c "echo HELLO"
-            echo "=== jail probe exit=$?"
+            echo "=== host /bin/sh"
+            ls -l /bin/sh /usr/bin/python3
+            probe true /bin/true
+            probe sh /bin/sh -c "echo HELLO"
+            probe ls /bin/ls /
+            probe python /usr/bin/python3 -c "print(42)"
             echo "=== target $TARGET"
             PYTHONPATH=. python3 -m unittest "$TARGET"
             echo "=== target exit=$?"
           } >> "$log" 2>&1
-          jail_exit="$(grep -E '^=== jail probe exit=' "$log" | tail -1 | sed 's/.*exit=//')"
+          jail_exit="$(grep -E '^=== probe .* exit=' "$log" | sed 's/.*exit=//' | tr '\n' ',')"
           target_exit="$(grep -E '^=== target exit=' "$log" | tail -1 | sed 's/.*exit=//')"
           ran="$(grep -E '^Ran [0-9]+ tests?' "$log" | tail -1)"
           verdict="$(grep -E '^(OK|FAILED)' "$log" | tail -1)"
@@ -123,7 +132,7 @@ jobs:
           git config user.email "boundary@users.noreply.github.com"
           git config user.name "boundary leg"
           git checkout -q -B "$BRANCH_OUT"
-          git add ci/last-run-boundary.log ci/last-run-boundary.txt
+          git add -f ci/last-run-boundary.log ci/last-run-boundary.txt
           if git commit -q -m "boundary leg on ubuntu-24.04: $(tr '\n' ' ' < ci/last-run-boundary.txt)"; then
             git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
           else
