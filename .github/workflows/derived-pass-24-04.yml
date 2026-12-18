@@ -1,0 +1,159 @@
+# The derived pass: what a jailed child actually asks the kernel for, on a real ubuntu-24.04 runner.
+#
+# Same containment as the other two legs: nothing of the private tree lives here, the job clones it
+# with a token from this repository's secrets, and pushes its artefacts back to a scratch branch on
+# the private repository. The public log carries counts only.
+name: derived-pass-24-04
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_out:
+        description: "scratch branch on the private repository to push the artefacts to"
+        required: true
+        default: "ci/derived-24-04"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: derived-pass-24-04
+  cancel-in-progress: false
+
+jobs:
+  derived:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      PSI_TOKEN: ${{ secrets.PSI_TOKEN }}
+      BRANCH_OUT: ${{ inputs.branch_out }}
+    steps:
+      - name: Environment
+        run: |
+          set +e
+          python3 -VV
+          uname -r
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          unshare -Ur true; echo "userns_exit=$?"
+
+      - name: Clone the private tree
+        run: |
+          set -euo pipefail
+          if [ -z "${PSI_TOKEN:-}" ]; then echo "::error::no token in secrets"; exit 1; fi
+          git clone --quiet "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" tree
+          cd tree && git log -1 --format='tree_commit=%H'
+
+      - name: Dependencies
+        run: |
+          set -euo pipefail
+          cd tree
+          if python3 -m pip install --help | grep -q -- '--break-system-packages'; then
+            python3 -m pip install --quiet --disable-pip-version-check --break-system-packages -r requirements.txt
+          else
+            python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
+          fi
+
+      - name: The derived pass, full traces kept as artefacts
+        run: |
+          set +eo pipefail
+          cd tree
+          mkdir -p /tmp/jail
+          if ! command -v strace >/dev/null 2>&1; then
+            sudo apt-get update -qq >/dev/null 2>&1
+            sudo apt-get install -y -qq strace >/dev/null 2>&1
+          fi
+          strace -f -e trace=all -o "$RUNNER_TEMP/st-true.log" python3 -m psi.sandbox --jail /tmp/jail --code . -- /bin/true >/dev/null 2>&1
+          echo "true_exit=$?"
+          strace -f -e trace=all -o "$RUNNER_TEMP/st-python.log" python3 -m psi.sandbox --jail /tmp/jail --code . -- /usr/bin/python3 -c "print(42)" >/dev/null 2>&1
+          echo "python_exit=$?"
+          echo -n "true_eperm="; grep -c EPERM "$RUNNER_TEMP/st-true.log"
+          echo -n "python_eperm="; grep -c EPERM "$RUNNER_TEMP/st-python.log"
+          sed -e 's/^          //' > /tmp/derive.py <<'PY'
+          import collections, re, subprocess, sys
+          LINE = re.compile(r"^(\d+)\s+([a-zA-Z_0-9]+)\(")
+          def allow():
+              out = subprocess.run([sys.executable, "-c", "import psi.seccomp as s;print(chr(10).join(s.WORKER_ALLOW))"], capture_output=True, text=True).stdout
+              return set(x.strip() for x in out.split() if x.strip())
+          def parse(path, target):
+              per = collections.defaultdict(collections.Counter)
+              for raw in open(path, errors="replace"):
+                  m = LINE.match(raw)
+                  if not m:
+                      continue
+                  pid, name = m.group(1), m.group(2)
+                  if name in ("exited", "killed", "resumed", "unfinished"):
+                      continue
+                  per[pid][name] += 1
+              child = None
+              for raw in open(path, errors="replace"):
+                  if "execve(" in raw and target in raw and "= 0" in raw:
+                      m = LINE.match(raw)
+                      if m:
+                          child = m.group(1)
+              return per, child
+          allowed = allow()
+          report = []
+          merged = collections.Counter()
+          for path, target in ((sys.argv[1], "/bin/true"), (sys.argv[2], "/usr/bin/python3")):
+              per, child = parse(path, target)
+              merged.update(per.get(child, collections.Counter()))
+              report.append("### " + path.split("/")[-1] + " child pid=" + str(child))
+              for name, n in sorted(per.get(child, collections.Counter()).items()):
+                  report.append("  " + name + " " + str(n))
+              report.append("")
+          used = set(merged)
+          missing = sorted(used - allowed)
+          unused = sorted(allowed - used)
+          report.append("### child syscalls across both runs, sorted with counts")
+          for name, n in sorted(merged.items()):
+              report.append("  " + name + " " + str(n))
+          report.append("")
+          report.append("### used by the child and NOT in WORKER_ALLOW (" + str(len(missing)) + ")")
+          for name in missing:
+              report.append("  " + name + " " + str(merged[name]))
+          report.append("")
+          report.append("### in WORKER_ALLOW and not used by the child (" + str(len(unused)) + ")")
+          report.append("  " + " ".join(unused))
+          open("ci/derived-syscalls.txt", "w").write("\n".join(report) + "\n")
+          print("child_distinct=" + str(len(used)))
+          print("missing_from_allow=" + str(len(missing)))
+          print("missing_names=" + " ".join(missing))
+          print("allow_unused=" + str(len(unused)))
+          PY
+          python3 /tmp/derive.py "$RUNNER_TEMP/st-true.log" "$RUNNER_TEMP/st-python.log"
+          exit 0
+
+      - name: The suites at this commit
+        run: |
+          set +eo pipefail
+          cd tree
+          python3 ci/run-suite.py --suites tests tests_approvals > "$RUNNER_TEMP/suite.log" 2>&1
+          echo "run_suite_exit=$?"
+          sed -e 's/^          //' > /tmp/counts.py <<'PY'
+          import json
+          d = json.load(open("ci/last-run.json"))
+          print("commit=", d.get("commit"), "dirty=", d.get("dirty"), "elapsed=", d.get("elapsed"))
+          for name in ("tests", "tests_approvals"):
+              s = d.get("suites", {}).get(name, {})
+              print(name, "ran=", s.get("ran"), "failures=", len(s.get("failures") or []), "errors=", len(s.get("errors") or []), "could_not_run=", s.get("could_not_run_count"))
+          PY
+          python3 /tmp/counts.py
+          exit 0
+
+      - name: Push the artefacts back
+        if: ${{ always() }}
+        run: |
+          set +eo pipefail
+          cd tree || exit 0
+          cp "$RUNNER_TEMP/st-true.log" ci/derived-strace-true.log 2>/dev/null || true
+          cp "$RUNNER_TEMP/st-python.log" ci/derived-strace-python.log 2>/dev/null || true
+          git config user.email "boundary@users.noreply.github.com"
+          git config user.name "boundary leg"
+          git checkout -q -B "$BRANCH_OUT"
+          git add -f ci/derived-syscalls.txt ci/derived-strace-true.log ci/derived-strace-python.log ci/last-run.json ci/last-run-tests.log ci/last-run-approvals.log 2>/dev/null
+          if git commit -q -m "derived pass on ubuntu-24.04"; then
+            git push -q -f "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
+          else
+            echo "nothing to commit"
+          fi
+          exit 0
