@@ -11,7 +11,11 @@ on:
       branch_out:
         description: "scratch branch on the private repository to push the artefacts to"
         required: true
-        default: "ci/derived-24-04"
+        default: "ci/latest-24-04"
+      ref:
+        description: "branch of the private repository to measure"
+        required: true
+        default: "kernel"
 
 permissions:
   contents: read
@@ -27,6 +31,7 @@ jobs:
     env:
       PSI_TOKEN: ${{ secrets.PSI_TOKEN }}
       BRANCH_OUT: ${{ inputs.branch_out }}
+      REF: ${{ inputs.ref }}
     steps:
       - name: Environment
         run: |
@@ -40,8 +45,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${PSI_TOKEN:-}" ]; then echo "::error::no token in secrets"; exit 1; fi
-          git clone --quiet "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" tree
-          cd tree && git log -1 --format='tree_commit=%H'
+          git clone --quiet --branch "$REF" "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" tree
+          cd tree && git log -1 --format='tree_commit=%H ref=%s'
+          git rev-parse --abbrev-ref HEAD
+          git rev-parse HEAD^{tree}
 
       - name: Dependencies
         run: |
@@ -160,7 +167,11 @@ jobs:
           git config user.email "boundary@users.noreply.github.com"
           git config user.name "boundary leg"
           git checkout -q -B "$BRANCH_OUT"
-          for f in ci/derived-syscalls.txt ci/derived-strace-true.log ci/derived-strace-python.log ci/last-run.json ci/last-run-tests.log ci/last-run-approvals.log; do
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          mkdir -p ci/runs
+          short="$(git rev-parse --short HEAD)"
+          [ -f ci/last-run.json ] && cp ci/last-run.json "ci/runs/${stamp}-${short}.json"
+          for f in ci/derived-syscalls.txt ci/derived-strace-true.log ci/derived-strace-python.log ci/last-run.json ci/last-run-tests.log ci/last-run-approvals.log "ci/runs/${stamp}-${short}.json"; do
             [ -f "$f" ] && git add -f "$f"
           done
           if git commit -q -m "derived pass on ubuntu-24.04"; then
