@@ -77,7 +77,21 @@ jobs:
           PYTHONPATH=. python3 -m unittest discover -s tests -v -k "$K" 2>&1 | tail -12
           echo "EXIT_WITH_PYTHONPATH=${PIPESTATUS[0]}"
 
+      - name: Boundary check
+        id: boundary
+        run: |
+          set +e
+          cd tree
+          OUT=$(python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print(sandbox.available())" 2>&1 | tail -3)
+          echo "available=$OUT"
+          case "$OUT" in
+            "(True"*) echo "BOUNDARY_OK" ;;
+            *) echo "BOUNDARY_UNAVAILABLE: this runner cannot build the jail, so measure.py will count boundary tests as failures. Re-dispatch for a different runner instance." ;;
+          esac
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "apparmor sysctl absent"
+
       - name: Measure, then archive
+        if: ${{ !cancelled() }}
         run: |
           set +e
           cd tree
