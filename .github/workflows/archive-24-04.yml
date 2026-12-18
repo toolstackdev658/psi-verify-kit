@@ -148,6 +148,20 @@ jobs:
           echo "=== git status (everything the run changed)"
           git status --porcelain | head -20
 
+      - name: Audit the shelf, in the log
+        if: always()
+        run: |
+          set +e
+          cd tree
+          echo "=== audit_archives.py"
+          python3 release/scripts/audit_archives.py 2>&1 | tail -60
+          echo "AUDIT_EXIT=${PIPESTATUS[0]}"
+          echo "=== does this version appear in the audit output?"
+          python3 release/scripts/audit_archives.py 2>&1 | grep -n "${{ inputs.version }}" | head -5 || echo "the new version is not named in the audit output"
+          echo "=== in-progress markers on the shelf"
+          ls release/archive | grep -c . || true
+          find release/archive -maxdepth 2 -name "IN-PROGRESS.json" | head -5
+
       - name: Pack the archive with tar, dotfiles included
         if: always()
         run: |
