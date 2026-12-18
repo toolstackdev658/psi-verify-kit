@@ -32,17 +32,15 @@ jobs:
             python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
           fi
 
-      - name: Probe available() both ways
+      - name: The three the archive gate names
         run: |
           set +e
           cd tree
-          echo "=== 1: PYTHONPATH=. PYTHONUNBUFFERED=1"
-          PYTHONPATH=. PYTHONUNBUFFERED=1 python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print(sandbox.available())" 2>&1 | tail -10
-          echo "ONE_EXIT=${PIPESTATUS[0]}"
-          echo "=== 2: fresh TMPDIR only"
-          TMPRUN=$(mktemp -d)
-          TMPDIR=$TMPRUN python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print(sandbox.available())" 2>&1 | tail -10
-          echo "TWO_EXIT=${PIPESTATUS[0]}"
-          rm -rf "$TMPRUN"
-          echo "=== 3: what available() reads"
-          python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; import inspect; print(inspect.getsource(sandbox.available))" 2>&1 | tail -40
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1
+          python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print('available', sandbox.available())"
+          for K in test_every_npm_call_states_a_timeout_of_at_least_a_minute test_no_gate_lost_its_caller test_the_real_shelf_still_excuses_exactly_what_it_did; do
+            echo "=== $K"
+            python3 -m unittest discover -s tests -v -k "$K" 2>&1 | tail -22
+          done
+          echo "=== how archive decides this"
+          grep -n "does not pass its own tests" -B14 release/scripts/archive.py | head -40
