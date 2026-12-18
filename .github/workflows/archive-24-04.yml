@@ -1,0 +1,119 @@
+name: archive-24-04
+
+# Runs the release archive gate on a real ubuntu-24.04 runner, because the writer lane's
+# environment caps a command at 120s and the measurement plus the archive needs longer.
+# Nothing is pushed to psi-kernel: every write lands inside this job's clone.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'commit or branch of toolstackdev658/psi-kernel to archive'
+        required: true
+      version:
+        description: 'version string, e.g. 2026-12-18T0824_r122_release-package'
+        required: true
+      round:
+        description: 'round number'
+        required: true
+      slug:
+        description: 'slug'
+        required: true
+      stamp:
+        description: 'the --now stamp, e.g. 2026-12-18T0824'
+        required: true
+      note_measure:
+        description: 'the --note for measure.py'
+        required: false
+        default: ''
+      note_archive:
+        description: 'the --note for archive.py'
+        required: false
+        default: ''
+
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Environment
+        run: |
+          set -euo pipefail
+          python3 -V
+          uname -a
+          echo "runner=${RUNNER_NAME} label=ubuntu-24.04"
+
+      - name: Clone the private tree
+        env:
+          PSI_TOKEN: ${{ secrets.PSI_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --quiet "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" tree
+          cd tree
+          git checkout --quiet "${{ inputs.ref }}"
+          git log -1 --format='tree_commit=%H ref=%s'
+          git status --porcelain | head -5
+
+      - name: Measure, then archive
+        run: |
+          set +e
+          cd tree
+          V="${{ inputs.version }}"
+          echo "=== measure: python3 release/scripts/measure.py --version $V --out release/metrics --note \"${{ inputs.note_measure }}\""
+          python3 release/scripts/measure.py --version "$V" --out release/metrics --note "${{ inputs.note_measure }}" 2>&1 | tee /tmp/measure.log
+          echo "MEASURE_EXIT=${PIPESTATUS[0]}"
+          echo "=== archive: python3 release/scripts/archive.py --round ${{ inputs.round }} --slug ${{ inputs.slug }} --now ${{ inputs.stamp }} --metrics release/metrics/$V.json --note \"${{ inputs.note_archive }}\""
+          python3 release/scripts/archive.py --round "${{ inputs.round }}" --slug "${{ inputs.slug }}" --now "${{ inputs.stamp }}" --metrics "release/metrics/$V.json" --note "${{ inputs.note_archive }}" 2>&1 | tee /tmp/archive.log
+          echo "ARCHIVE_EXIT=${PIPESTATUS[0]}"
+
+      - name: What the archive produced
+        if: always()
+        run: |
+          cd tree
+          V="${{ inputs.version }}"
+          D="release/archive/$V"
+          echo "=== archive dir: $D"
+          if [ -d "$D" ]; then
+            echo "files: $(find "$D" -type f | wc -l)"
+            du -sh "$D"
+            find "$D" -maxdepth 1 -mindepth 1 -printf '%y %10s %p\n' | sort -k3
+            echo "=== top-level sizes"
+            du -sh "$D"/* 2>/dev/null | sort -h | tail -12
+            echo "=== NOTES.md"
+            cat "$D/NOTES.md"
+            echo "=== MANIFEST.sha256: $(wc -l < "$D/MANIFEST.sha256") lines"
+            sha256sum "$D/MANIFEST.sha256"
+            echo "=== tree sha line"
+            grep -m3 -E 'tree' "$D/MANIFEST.sha256" || true
+            echo "=== zips"
+            find "$D" -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.tgz' \) -exec sha256sum {} + 2>/dev/null || echo "no zips in the archive dir"
+            find . -maxdepth 2 -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec sha256sum {} + 2>/dev/null || true
+          else
+            echo "the archive directory was not created"
+          fi
+          echo "=== newest index row"
+          python3 - <<'PY'
+          import json
+          try:
+              rows = json.load(open("release/index.json"))["versions"]
+              r = rows[-1]
+              print({k: r.get(k) for k in ("version","round","tree_sha256","files","tests_run","tests_ok","demo_exit","demo_rounds_exit","total_wall_s")})
+          except Exception as e:
+              print("index unreadable:", e)
+          PY
+          echo "=== descriptive layer touched by the gate?"
+          git status --porcelain FINDINGS.md release/claims-inventory.md release/NEXT.md release/index.json release/index.md | head -10
+          echo "=== git status (everything the run changed)"
+          git status --porcelain | head -20
+
+      - name: Upload the archive and the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ inputs.version }}
+          retention-days: 1
+          if-no-files-found: warn
+          path: |
+            tree/release/archive/${{ inputs.version }}
+            /tmp/measure.log
+            /tmp/archive.log
