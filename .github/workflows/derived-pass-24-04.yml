@@ -161,21 +161,33 @@ jobs:
         run: |
           set +eo pipefail
           cd tree || exit 0
-          cp "$RUNNER_TEMP/derived-syscalls.txt" ci/derived-syscalls.txt 2>/dev/null || true
-          cp "$RUNNER_TEMP/st-true.log" ci/derived-strace-true.log 2>/dev/null || true
-          cp "$RUNNER_TEMP/st-python.log" ci/derived-strace-python.log 2>/dev/null || true
+          # Everything this job produced is moved out of the tree first, so that checking out the
+          # record branch cannot lose it and the branch's own history is never rewritten away.
+          keep="$RUNNER_TEMP/keep"
+          mkdir -p "$keep/ci"
+          for f in ci/derived-syscalls.txt ci/derived-strace-true.log ci/derived-strace-python.log ci/last-run.json ci/last-run-tests.log ci/last-run-approvals.log; do
+            [ -f "$f" ] && cp "$f" "$keep/$f"
+          done
+          cp "$RUNNER_TEMP/derived-syscalls.txt" "$keep/ci/derived-syscalls.txt" 2>/dev/null || true
+          cp "$RUNNER_TEMP/st-true.log" "$keep/ci/derived-strace-true.log" 2>/dev/null || true
+          cp "$RUNNER_TEMP/st-python.log" "$keep/ci/derived-strace-python.log" 2>/dev/null || true
           git config user.email "boundary@users.noreply.github.com"
           git config user.name "boundary leg"
-          git checkout -q -B "$BRANCH_OUT"
+          if git fetch -q origin "$BRANCH_OUT"; then
+            git checkout -q -f -B "$BRANCH_OUT" "origin/$BRANCH_OUT"
+          else
+            git checkout -q -f -B "$BRANCH_OUT"
+          fi
+          cp -a "$keep/ci/." ci/ 2>/dev/null || true
           stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-          mkdir -p ci/runs
           short="$(git rev-parse --short HEAD)"
+          mkdir -p ci/runs
           [ -f ci/last-run.json ] && cp ci/last-run.json "ci/runs/${stamp}-${short}.json"
           for f in ci/derived-syscalls.txt ci/derived-strace-true.log ci/derived-strace-python.log ci/last-run.json ci/last-run-tests.log ci/last-run-approvals.log "ci/runs/${stamp}-${short}.json"; do
             [ -f "$f" ] && git add -f "$f"
           done
-          if git commit -q -m "derived pass on ubuntu-24.04"; then
-            git push -q -f "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
+          if git commit -q -m "record for $(git rev-parse --short HEAD) on ubuntu-24.04"; then
+            git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
           else
             echo "nothing to commit"
           fi

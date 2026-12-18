@@ -92,10 +92,17 @@ jobs:
         run: |
           set +eo pipefail
           cd tree || exit 0
-          cp "$RUNNER_TEMP/probe.txt" ci/d556-probe.txt 2>/dev/null || echo "no probe output" > ci/d556-probe.txt
+          keep="$RUNNER_TEMP/keep"
+          mkdir -p "$keep/ci"
+          cp "$RUNNER_TEMP/probe.txt" "$keep/ci/d556-probe.txt" 2>/dev/null || echo "no probe output" > "$keep/ci/d556-probe.txt"
           git config user.email "boundary@users.noreply.github.com"
           git config user.name "boundary leg"
-          git checkout -q -B "$BRANCH_OUT"
+          if git fetch -q origin "$BRANCH_OUT"; then
+            git checkout -q -f -B "$BRANCH_OUT" "origin/$BRANCH_OUT"
+          else
+            git checkout -q -f -B "$BRANCH_OUT"
+          fi
+          cp -a "$keep/ci/." ci/ 2>/dev/null || true
           git add -f ci/d556-probe.txt
-          git commit -q -m "round65 branch probe on ubuntu-24.04" && git push -q -f "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo pushed || echo "nothing to push"
+          git commit -q -m "round65 branch probe on ubuntu-24.04" && git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo pushed || echo "nothing to push"
           exit 0
