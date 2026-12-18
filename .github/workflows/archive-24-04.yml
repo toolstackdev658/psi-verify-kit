@@ -65,13 +65,25 @@ jobs:
           fi
           python3 -c "import cryptography, yaml; print('cryptography', cryptography.__version__, 'pyyaml', yaml.__version__)"
 
+      - name: Diagnose the suite environment
+        run: |
+          set +e
+          cd tree
+          K="test_a_handler_the_child_can_import_still_runs"
+          echo "=== without PYTHONPATH"
+          python3 -m unittest discover -s tests -v -k "$K" 2>&1 | tail -12
+          echo "EXIT_NO_PYTHONPATH=${PIPESTATUS[0]}"
+          echo "=== with PYTHONPATH=."
+          PYTHONPATH=. python3 -m unittest discover -s tests -v -k "$K" 2>&1 | tail -12
+          echo "EXIT_WITH_PYTHONPATH=${PIPESTATUS[0]}"
+
       - name: Measure, then archive
         run: |
           set +e
           cd tree
           V="${{ inputs.version }}"
-          echo "=== measure: python3 release/scripts/measure.py --version $V --out release/metrics --note \"${{ inputs.note_measure }}\""
-          python3 release/scripts/measure.py --version "$V" --out release/metrics --note "${{ inputs.note_measure }}" 2>&1 | tee /tmp/measure.log
+          echo "=== measure: PYTHONPATH=. python3 release/scripts/measure.py --version $V --out release/metrics --note \"${{ inputs.note_measure }}\""
+          PYTHONPATH=. python3 release/scripts/measure.py --version "$V" --out release/metrics --note "${{ inputs.note_measure }}" 2>&1 | tee /tmp/measure.log
           echo "MEASURE_EXIT=${PIPESTATUS[0]}"
           echo "=== archive: python3 release/scripts/archive.py --round ${{ inputs.round }} --slug ${{ inputs.slug }} --now ${{ inputs.stamp }} --metrics release/metrics/$V.json --note \"${{ inputs.note_archive }}\""
           python3 release/scripts/archive.py --round "${{ inputs.round }}" --slug "${{ inputs.slug }}" --now "${{ inputs.stamp }}" --metrics "release/metrics/$V.json" --note "${{ inputs.note_archive }}" 2>&1 | tee /tmp/archive.log
