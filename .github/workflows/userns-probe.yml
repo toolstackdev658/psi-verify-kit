@@ -32,21 +32,28 @@ jobs:
             python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
           fi
 
-      - name: The failing node subtest
+      - name: d602 in the package and in the tree
         run: |
           set +e
-          cd tree/psi_approvals/worker
-          node -v; npm -v
-          ls node_modules >/dev/null 2>&1 && echo "node_modules present" || echo "node_modules missing"
-          npm test > /tmp/npm.log 2>&1
-          echo "NPM_EXIT=$?"
-          echo "=== the TAP summary"
-          grep -nE "^# (tests|pass|fail)|^1\.\." /tmp/npm.log | tail -8
-          echo "=== every not ok block"
-          grep -n "not ok" /tmp/npm.log | head -5
-          awk '/not ok/{p=1} p{print; n++} n>40{exit}' /tmp/npm.log
-          echo "=== the lines just before the first not ok"
-          LN=$(grep -n "not ok" /tmp/npm.log | head -1 | cut -d: -f1)
-          if [ -n "$LN" ]; then sed -n "$((LN-12)),$((LN+2))p" /tmp/npm.log; fi
-          echo "=== tail"
-          tail -20 /tmp/npm.log
+          cd tree
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1
+          echo "=== IN TREE"
+          python3 -m unittest discover -s tests -v -k test_the_fifteen_modules_declare_their_environment 2>&1 | tail -12
+          sed -e 's/^          //' > /tmp/mkpkg.py <<'PY'
+          import os, shutil, sys
+          sys.path.insert(0, "release/scripts")
+          import archive
+          files = archive.tracked_files()
+          dst = "/tmp/pkg"
+          shutil.rmtree(dst, ignore_errors=True)
+          for rel in files:
+              d = os.path.join(dst, rel)
+              os.makedirs(os.path.dirname(d), exist_ok=True)
+              shutil.copy2(os.path.join(archive.ROOT, rel), d)
+          print("copied", len(files), "files")
+          PY
+          python3 /tmp/mkpkg.py
+          echo "=== IN PACKAGE"
+          cd /tmp/pkg && python3 -m unittest discover -s tests -v -k test_the_fifteen_modules_declare_their_environment 2>&1 | tail -20
+          echo "=== the test source"
+          sed -n '1,60p' /tmp/pkg/tests/test_d602_no_module_removes_itself_at_import.py 2>/dev/null | tail -40
