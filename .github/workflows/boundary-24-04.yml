@@ -96,6 +96,18 @@ jobs:
             probe sh /bin/sh -c "echo HELLO"
             probe ls /bin/ls /
             probe python /usr/bin/python3 -c "print(42)"
+            echo "=== strace of the jailed /bin/true, looking for the file it cannot find"
+            if ! command -v strace >/dev/null 2>&1; then
+              sudo apt-get update -qq >/dev/null 2>&1
+              sudo apt-get install -y -qq strace >/dev/null 2>&1
+            fi
+            if command -v strace >/dev/null 2>&1; then
+              strace -f -e trace=execve,openat,open,writev,exit_group -o "$RUNNER_TEMP/st.log" python3 -m psi.sandbox --jail /tmp/jail --code . -- /bin/true >/dev/null 2>&1
+              echo "strace_exit=$?"
+              grep -E "ENOENT|EPERM|writev|exit_group|execve" "$RUNNER_TEMP/st.log" | tail -25
+            else
+              echo "no strace"
+            fi
             echo "=== target $TARGET"
             PYTHONPATH=. python3 -m unittest "$TARGET"
             echo "=== target exit=$?"
@@ -128,11 +140,12 @@ jobs:
           cd tree || exit 0
           log="$(cat "$RUNNER_TEMP/logpath.txt" 2>/dev/null)"
           if [ -n "$log" ] && [ -f "$log" ]; then cp "$log" ci/last-run-boundary.log; else echo "no log produced" > ci/last-run-boundary.log; fi
+          cp "$RUNNER_TEMP/st.log" ci/last-run-strace.log 2>/dev/null || true
           if [ -f "$RUNNER_TEMP/summary.txt" ]; then cp "$RUNNER_TEMP/summary.txt" ci/last-run-boundary.txt; else echo "no summary" > ci/last-run-boundary.txt; fi
           git config user.email "boundary@users.noreply.github.com"
           git config user.name "boundary leg"
           git checkout -q -B "$BRANCH_OUT"
-          git add -f ci/last-run-boundary.log ci/last-run-boundary.txt
+          git add -f ci/last-run-boundary.log ci/last-run-boundary.txt ci/last-run-strace.log 2>/dev/null
           if git commit -q -m "boundary leg on ubuntu-24.04: $(tr '\n' ' ' < ci/last-run-boundary.txt)"; then
             git push -q -f "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
           else
