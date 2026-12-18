@@ -5,7 +5,7 @@
 # a README, and nothing else. The job clones the private repository with a token from this
 # repository's secrets, runs the target there, and pushes the log back to a scratch branch on the
 # private repository. The suite's own output never reaches this log: it is redirected to a file on
-# the runner, and the only lines this job prints are an exit status and counts.
+# the runner, and the only lines this job prints are exit statuses and counts.
 #
 # Never on pull_request, and never on pull_request_target: a fork must not be able to reach the
 # secret. The only trigger is a manual dispatch.
@@ -41,6 +41,7 @@ jobs:
     steps:
       - name: Environment (no source, no secrets)
         run: |
+          set +e
           python3 -VV
           cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "no apparmor sysctl"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
@@ -68,43 +69,64 @@ jobs:
 
       - name: The jail probe and the target, with all output kept off this log
         id: run
+        # The runner starts every step with `bash -e`, and a probe that answers "I could not start"
+        # with a non-zero status is the measurement, not a reason to abandon the step. `set +e` is
+        # here for that: the first version of this step died at the probe with 127 and never ran the
+        # target at all.
         run: |
-          set -uo pipefail
+          set +eo pipefail
           cd tree
           log="$RUNNER_TEMP/boundary.log"
           : > "$log"
           mkdir -p /tmp/jail
-          PYTHONPATH=. python3 -m psi.sandbox --jail /tmp/jail --code . -- /bin/sh -c "echo HELLO" >> "$log" 2>&1
-          jail_exit=$?
-          PYTHONPATH=. python3 -m unittest "$TARGET" >> "$log" 2>&1
-          target_exit=$?
+          {
+            echo "=== available()"
+            PYTHONPATH=. python3 -c 'from psi.sandbox import available; print(available())'
+            echo "=== probe"
+            PYTHONPATH=. python3 -m psi.sandbox --probe
+            echo "=== jail probe: /bin/sh -c echo HELLO"
+            PYTHONPATH=. python3 -m psi.sandbox --jail /tmp/jail --code . -- /bin/sh -c "echo HELLO"
+            echo "=== jail probe exit=$?"
+            echo "=== target $TARGET"
+            PYTHONPATH=. python3 -m unittest "$TARGET"
+            echo "=== target exit=$?"
+          } >> "$log" 2>&1
+          jail_exit="$(grep -E '^=== jail probe exit=' "$log" | tail -1 | sed 's/.*exit=//')"
+          target_exit="$(grep -E '^=== target exit=' "$log" | tail -1 | sed 's/.*exit=//')"
           ran="$(grep -E '^Ran [0-9]+ tests?' "$log" | tail -1)"
           verdict="$(grep -E '^(OK|FAILED)' "$log" | tail -1)"
-          echo "jail_exec_exit=${jail_exit}"
-          echo "target_exit=${target_exit}"
+          echo "jail_exec_exit=${jail_exit:-none}"
+          echo "target_exit=${target_exit:-none}"
           echo "target=${TARGET}"
           echo "ran=${ran:-none}"
           echo "verdict=${verdict:-none}"
           {
-            echo "jail_exit=$jail_exit"
+            echo "jail_exit=${jail_exit:-none}"
             echo "target=$TARGET"
-            echo "target_exit=$target_exit"
+            echo "target_exit=${target_exit:-none}"
             echo "ran=${ran:-none}"
             echo "verdict=${verdict:-none}"
+            echo "runner=$(uname -r)"
+            echo "python=$(python3 -V 2>&1)"
           } > "$RUNNER_TEMP/summary.txt"
           echo "$log" > "$RUNNER_TEMP/logpath.txt"
+          exit 0
 
       - name: Push the log back to the private tree
         if: ${{ always() }}
         run: |
-          set -uo pipefail
+          set +eo pipefail
           cd tree || exit 0
-          log="$(cat "$RUNNER_TEMP/logpath.txt" 2>/dev/null || true)"
+          log="$(cat "$RUNNER_TEMP/logpath.txt" 2>/dev/null)"
           if [ -n "$log" ] && [ -f "$log" ]; then cp "$log" ci/last-run-boundary.log; else echo "no log produced" > ci/last-run-boundary.log; fi
-          cp "$RUNNER_TEMP/summary.txt" ci/last-run-boundary.txt 2>/dev/null || true
+          if [ -f "$RUNNER_TEMP/summary.txt" ]; then cp "$RUNNER_TEMP/summary.txt" ci/last-run-boundary.txt; else echo "no summary" > ci/last-run-boundary.txt; fi
           git config user.email "boundary@users.noreply.github.com"
           git config user.name "boundary leg"
           git checkout -q -B "$BRANCH_OUT"
           git add ci/last-run-boundary.log ci/last-run-boundary.txt
-          git commit -q -m "boundary leg on ubuntu-24.04" || echo "nothing to commit"
-          git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
+          if git commit -q -m "boundary leg on ubuntu-24.04: $(tr '\n' ' ' < ci/last-run-boundary.txt)"; then
+            git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
+          else
+            echo "nothing to commit"
+          fi
+          exit 0
