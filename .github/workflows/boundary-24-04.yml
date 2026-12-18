@@ -1,0 +1,110 @@
+# The ubuntu-24.04 boundary leg, run where the minutes are free.
+#
+# This repository exists for one reason: a public repository's standard-runner minutes are free, and
+# a private one's are not until 1 January. Nothing of the private tree lives here - this workflow and
+# a README, and nothing else. The job clones the private repository with a token from this
+# repository's secrets, runs the target there, and pushes the log back to a scratch branch on the
+# private repository. The suite's own output never reaches this log: it is redirected to a file on
+# the runner, and the only lines this job prints are an exit status and counts.
+#
+# Never on pull_request, and never on pull_request_target: a fork must not be able to reach the
+# secret. The only trigger is a manual dispatch.
+name: boundary-24-04
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "the unittest target to run on the private tree"
+        required: true
+        default: "tests.test_d459_a_jail_refusal_names_the_syscall"
+      branch_out:
+        description: "scratch branch on the private repository to push the log to"
+        required: true
+        default: "ci/boundary-24-04"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boundary-24-04
+  cancel-in-progress: false
+
+jobs:
+  boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PSI_TOKEN: ${{ secrets.PSI_TOKEN }}
+      TARGET: ${{ inputs.target }}
+      BRANCH_OUT: ${{ inputs.branch_out }}
+    steps:
+      - name: Environment (no source, no secrets)
+        run: |
+          python3 -VV
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "no apparmor sysctl"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          unshare -Ur true; echo "userns_exit=$?"
+
+      - name: Clone the private tree (the token is masked by the runner)
+        run: |
+          set -euo pipefail
+          if [ -z "${PSI_TOKEN:-}" ]; then echo "::error::no token in secrets"; exit 1; fi
+          git clone --quiet --depth 1 "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" tree
+          cd tree
+          git log -1 --format='tree_commit=%H'
+          git rev-parse --abbrev-ref HEAD
+
+      - name: Dependencies
+        run: |
+          set -euo pipefail
+          cd tree
+          if python3 -m pip install --help | grep -q -- '--break-system-packages'; then
+            python3 -m pip install --quiet --disable-pip-version-check --break-system-packages -r requirements.txt
+          else
+            python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
+          fi
+          echo "dependencies installed"
+
+      - name: The jail probe and the target, with all output kept off this log
+        id: run
+        run: |
+          set -uo pipefail
+          cd tree
+          log="$RUNNER_TEMP/boundary.log"
+          : > "$log"
+          mkdir -p /tmp/jail
+          PYTHONPATH=. python3 -m psi.sandbox --jail /tmp/jail --code . -- /bin/sh -c "echo HELLO" >> "$log" 2>&1
+          jail_exit=$?
+          PYTHONPATH=. python3 -m unittest "$TARGET" >> "$log" 2>&1
+          target_exit=$?
+          ran="$(grep -E '^Ran [0-9]+ tests?' "$log" | tail -1)"
+          verdict="$(grep -E '^(OK|FAILED)' "$log" | tail -1)"
+          echo "jail_exec_exit=${jail_exit}"
+          echo "target_exit=${target_exit}"
+          echo "target=${TARGET}"
+          echo "ran=${ran:-none}"
+          echo "verdict=${verdict:-none}"
+          {
+            echo "jail_exit=$jail_exit"
+            echo "target=$TARGET"
+            echo "target_exit=$target_exit"
+            echo "ran=${ran:-none}"
+            echo "verdict=${verdict:-none}"
+          } > "$RUNNER_TEMP/summary.txt"
+          echo "$log" > "$RUNNER_TEMP/logpath.txt"
+
+      - name: Push the log back to the private tree
+        if: ${{ always() }}
+        run: |
+          set -uo pipefail
+          cd tree || exit 0
+          log="$(cat "$RUNNER_TEMP/logpath.txt" 2>/dev/null || true)"
+          if [ -n "$log" ] && [ -f "$log" ]; then cp "$log" ci/last-run-boundary.log; else echo "no log produced" > ci/last-run-boundary.log; fi
+          cp "$RUNNER_TEMP/summary.txt" ci/last-run-boundary.txt 2>/dev/null || true
+          git config user.email "boundary@users.noreply.github.com"
+          git config user.name "boundary leg"
+          git checkout -q -B "$BRANCH_OUT"
+          git add ci/last-run-boundary.log ci/last-run-boundary.txt
+          git commit -q -m "boundary leg on ubuntu-24.04" || echo "nothing to commit"
+          git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo "pushed to ${BRANCH_OUT}" || echo "push failed"
