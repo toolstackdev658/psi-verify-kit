@@ -95,7 +95,7 @@ jobs:
             cat "$RUNNER_TEMP/unused.txt"
             echo "## EPERM lines in the child traces"
             grep -h EPERM "$RUNNER_TEMP/st-true.log" "$RUNNER_TEMP/st-python.log" || echo "none"
-          } > ci/derived-syscalls.txt
+          } > "$RUNNER_TEMP/derived-syscalls.txt"
           echo -n "child_distinct_both="; wc -l < "$RUNNER_TEMP/used-both.txt"
           echo -n "missing_from_allow="; wc -l < "$RUNNER_TEMP/missing.txt"
           echo -n "missing_names="; tr '\n' ' ' < "$RUNNER_TEMP/missing.txt"; echo
@@ -124,6 +124,7 @@ jobs:
         run: |
           set +eo pipefail
           cd tree || exit 0
+          cp "$RUNNER_TEMP/derived-syscalls.txt" ci/derived-syscalls.txt 2>/dev/null || true
           cp "$RUNNER_TEMP/st-true.log" ci/derived-strace-true.log 2>/dev/null || true
           cp "$RUNNER_TEMP/st-python.log" ci/derived-strace-python.log 2>/dev/null || true
           git config user.email "boundary@users.noreply.github.com"
