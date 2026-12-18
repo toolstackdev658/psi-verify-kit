@@ -32,15 +32,31 @@ jobs:
             python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
           fi
 
-      - name: The three the archive gate names
+      - name: Run the two tests inside a package copy
         run: |
           set +e
           cd tree
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1
           python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print('available', sandbox.available())"
-          for K in test_every_npm_call_states_a_timeout_of_at_least_a_minute test_no_gate_lost_its_caller test_the_real_shelf_still_excuses_exactly_what_it_did; do
-            echo "=== $K"
-            python3 -m unittest discover -s tests -v -k "$K" 2>&1 | tail -22
+          sed -e 's/^          //' > /tmp/mkpkg.py <<'PY'
+          import os, shutil, sys
+          sys.path.insert(0, "release/scripts")
+          import archive
+          files = archive.tracked_files()
+          dst = "/tmp/pkg"
+          shutil.rmtree(dst, ignore_errors=True)
+          for rel in files:
+              d = os.path.join(dst, rel)
+              os.makedirs(os.path.dirname(d), exist_ok=True)
+              shutil.copy2(os.path.join(archive.ROOT, rel), d)
+          print("copied", len(files), "files into", dst)
+          PY
+          python3 /tmp/mkpkg.py
+          echo "=== what the package copy has"
+          ls -d /tmp/pkg/.git 2>/dev/null || echo "no .git in the package"
+          ls /tmp/pkg/release/metrics 2>/dev/null | head -3 || echo "no metrics dir"
+          ls /tmp/pkg/release/archive 2>/dev/null | head -3 || echo "no archive shelf"
+          for K in test_every_npm_call_states_a_timeout_of_at_least_a_minute test_no_gate_lost_its_caller; do
+            echo "=== IN PACKAGE: $K"
+            cd /tmp/pkg && python3 -m unittest discover -s tests -v -k "$K" 2>&1 | tail -30
           done
-          echo "=== how archive decides this"
-          grep -n "does not pass its own tests" -B14 release/scripts/archive.py | head -40
