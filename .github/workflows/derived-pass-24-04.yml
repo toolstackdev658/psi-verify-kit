@@ -139,6 +139,15 @@ jobs:
           echo -n "pre_exec_jail_building_names="; awk '{print $1}' "$RUNNER_TEMP/before-both.txt" | sort -u | tr '\n' ' '; echo
           exit 0
 
+      - name: Lift the userns restriction
+        run: |
+          set +e
+          echo "apparmor_before=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>&1 | tail -2
+          echo "apparmor_after=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
+          cd tree
+          python3 -c "import sys; sys.path.insert(0,'.'); from psi import sandbox; print('available', sandbox.available())"
+
       - name: The suites at this commit
         run: |
           set +eo pipefail
