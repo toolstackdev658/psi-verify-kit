@@ -102,9 +102,9 @@ jobs:
               sudo apt-get install -y -qq strace >/dev/null 2>&1
             fi
             if command -v strace >/dev/null 2>&1; then
-              strace -f -e trace=execve,openat,open,writev,exit_group -o "$RUNNER_TEMP/st.log" python3 -m psi.sandbox --jail /tmp/jail --code . -- /bin/true >/dev/null 2>&1
+              strace -f -e trace=all -e status=failed -o "$RUNNER_TEMP/st.log" python3 -m psi.sandbox --jail /tmp/jail --code . -- /bin/true >/dev/null 2>&1
               echo "strace_exit=$?"
-              grep -E "ENOENT|EPERM|writev|exit_group|execve" "$RUNNER_TEMP/st.log" | tail -25
+              grep -E "EPERM" "$RUNNER_TEMP/st.log" | tail -25
             else
               echo "no strace"
             fi
