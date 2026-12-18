@@ -1,0 +1,60 @@
+name: userns-probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'commit of toolstackdev658/psi-kernel to probe'
+        required: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Clone the private tree
+        env:
+          PSI_TOKEN: ${{ secrets.PSI_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone --quiet "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" tree
+          cd tree
+          git checkout --quiet "${{ inputs.ref }}"
+          git log -1 --format='tree_commit=%H'
+
+      - name: Dependencies
+        run: |
+          set -euo pipefail
+          cd tree
+          if python3 -m pip install --help | grep -q -- '--break-system-packages'; then
+            python3 -m pip install --quiet --disable-pip-version-check --break-system-packages -r requirements.txt
+          else
+            python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
+          fi
+
+      - name: Probe the jail builder, bare and under measure's environment
+        run: |
+          set +e
+          cd tree
+          echo "=== host facts"
+          id -u
+          uname -r
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "apparmor_restrict_unprivileged_userns: not present"
+          cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo "unprivileged_userns_clone: not present"
+          echo "=== A: bare"
+          python3 -c "from psi.sandbox import _build_userns; print(repr(_build_userns()))" 2>&1 | tail -20
+          echo "A_EXIT=${PIPESTATUS[0]}"
+          echo "=== B: under measure.py's environment (fresh TMPDIR)"
+          TMPRUN="$(mktemp -d)"
+          TMPDIR="$TMPRUN" TEMP="$TMPRUN" TMP="$TMPRUN" python3 -c "from psi.sandbox import _build_userns; print(repr(_build_userns()))" 2>&1 | tail -20
+          echo "B_EXIT=${PIPESTATUS[0]}"
+          rm -rf "$TMPRUN"
+          echo "=== C: what the suite's own boundary probe says, if it is importable"
+          python3 -c "import tests.requires_boundary as r; print([n for n in dir(r) if not n.startswith('__')])" 2>&1 | tail -5
+          python3 -c "
+try:
+    from psi.sandbox import can_build_userns
+    print('can_build_userns:', repr(can_build_userns()))
+except Exception as e:
+    print('can_build_userns unavailable:', type(e).__name__, e)
+" 2>&1 | tail -6
