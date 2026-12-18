@@ -36,43 +36,17 @@ jobs:
         run: |
           set +e
           cd tree
-          sed -e 's/^          //' > /tmp/probe.py <<'PY'
-          import os, sys, tempfile
-          print("uid", os.getuid(), "kernel", os.uname().release)
-          for p in ("/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
-                    "/proc/sys/kernel/unprivileged_userns_clone"):
-              try:
-                  print(p, "=", open(p).read().strip())
-              except Exception as e:
-                  print(p, "unreadable:", type(e).__name__)
-          sys.path.insert(0, ".")
-          try:
-              from psi.sandbox import _build_userns
-          except Exception as e:
-              print("import _build_userns failed:", type(e).__name__, e)
-              raise SystemExit(0)
-          for label, env in (("bare", {}), ("measure-env", {"TMPDIR": tempfile.mkdtemp(),
-                                                            "TEMP": tempfile.mkdtemp(),
-                                                            "TMP": tempfile.mkdtemp()})):
-              saved = {k: os.environ.get(k) for k in env}
-              os.environ.update(env)
-              try:
-                  print(label, "->", repr(_build_userns()))
-              except Exception as e:
-                  print(label, "raised:", type(e).__name__, e)
-              for k, v in saved.items():
-                  if v is None:
-                      os.environ.pop(k, None)
-                  else:
-                      os.environ[k] = v
-          for name in ("can_build_userns", "userns_available", "jail_available"):
-              fn = getattr(__import__("psi.sandbox", fromlist=["x"]), name, None)
-              if fn is not None:
-                  try:
-                      print(name, "->", repr(fn()))
-                  except Exception as e:
-                      print(name, "raised:", type(e).__name__, e)
-          PY
-          echo "=== probe"
-          python3 /tmp/probe.py 2>&1 | tail -40
-          echo "PROBE_EXIT=$?"
+          echo "=== host"
+          id -u; uname -r
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo "apparmor_restrict_unprivileged_userns: absent"
+          cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo "unprivileged_userns_clone: absent"
+          echo "=== A: bare"
+          python3 -c 'import sys;sys.path.insert(0,".");from psi.sandbox import _build_userns;print(repr(_build_userns()))' 2>&1 | tail -15
+          echo "A_EXIT=${PIPESTATUS[0]}"
+          echo "=== B: measure.py environment (fresh TMPDIR/TEMP/TMP)"
+          TMPRUN=$(mktemp -d)
+          TMPDIR=$TMPRUN TEMP=$TMPRUN TMP=$TMPRUN python3 -c 'import sys;sys.path.insert(0,".");from psi.sandbox import _build_userns;print(repr(_build_userns()))' 2>&1 | tail -15
+          echo "B_EXIT=${PIPESTATUS[0]}"
+          rm -rf "$TMPRUN"
+          echo "=== C: availability helpers in psi.sandbox"
+          python3 -c 'import sys;sys.path.insert(0,".");import psi.sandbox as s;print([n for n in dir(s) if "user" in n.lower() or "jail" in n.lower() or "bound" in n.lower()])' 2>&1 | tail -5
