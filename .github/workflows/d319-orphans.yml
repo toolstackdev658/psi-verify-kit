@@ -1,0 +1,96 @@
+# Does a psi._probes process outlive the D319 suite on this host? One question, one job.
+name: d319-orphans
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "branch of the private repository to run"
+        required: true
+        default: "kernel"
+      branch_out:
+        description: "branch to push the process table to"
+        required: true
+        default: "ci/latest-24-04"
+
+permissions:
+  contents: read
+
+jobs:
+  orphans:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PSI_TOKEN: ${{ secrets.PSI_TOKEN }}
+      REF: ${{ inputs.ref }}
+      BRANCH_OUT: ${{ inputs.branch_out }}
+    steps:
+      - name: Environment
+        run: |
+          set +e
+          uname -r
+          python3 -VV
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Clone
+        run: |
+          set -euo pipefail
+          git clone --quiet --branch "$REF" "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" tree
+          cd tree && git log -1 --format='tree_commit=%H'
+
+      - name: Dependencies
+        run: |
+          set -euo pipefail
+          cd tree
+          if python3 -m pip install --help | grep -q -- '--break-system-packages'; then
+            python3 -m pip install --quiet --disable-pip-version-check --break-system-packages -r requirements.txt
+          else
+            python3 -m pip install --quiet --disable-pip-version-check -r requirements.txt
+          fi
+
+      - name: Run D319 alone, then look at the process table
+        run: |
+          set +eo pipefail
+          cd tree
+          out="$RUNNER_TEMP/d319.txt"
+          : > "$out"
+          {
+            echo "=== before"
+            ps -eo pid,ppid,etime,cmd | grep -i -e probes -e psi | grep -v grep || echo "(none)"
+            echo "=== running the D319 module"
+          } >> "$out"
+          PYTHONPATH=. python3 -m unittest tests.test_d319_a_lost_record_is_unknown_not_a_clean_cleanup >> "$out" 2>&1
+          echo "=== d319_exit=$?" >> "$out"
+          sleep 3
+          {
+            echo "=== after (3s), processes matching probes or psi"
+            ps -eo pid,ppid,etime,cmd | grep -i -e probes -e psi | grep -v grep || echo "(none)"
+            echo "=== after (10s)"
+          } >> "$out"
+          sleep 7
+          {
+            ps -eo pid,ppid,etime,cmd | grep -i -e probes -e psi | grep -v grep || echo "(none)"
+            echo "=== orphan count (ppid 1, cmd mentioning probes)"
+          } >> "$out"
+          n="$(ps -eo pid,ppid,cmd | awk '$2==1 && tolower($0) ~ /probes/ && $0 !~ /grep/ && $0 !~ /awk/' | wc -l)"
+          echo "orphans=$n" >> "$out"
+          echo "d319_exit_marker=$(grep -c '^=== d319_exit=' "$out")"
+          echo "orphan_count=$n"
+          echo "d319_verdict=$(grep -E '^(OK|FAILED)' "$out" | tail -1)"
+          echo "processes_matching_probes_after_10s=$(ps -eo cmd | grep -i probes | grep -v grep | wc -l)"
+          exit 0
+
+      - name: Push the process table
+        if: ${{ always() }}
+        run: |
+          set +eo pipefail
+          cd tree || exit 0
+          keep="$RUNNER_TEMP/keep"; mkdir -p "$keep/ci"
+          cp "$RUNNER_TEMP/d319.txt" "$keep/ci/d319-orphans.txt" 2>/dev/null || echo "no output" > "$keep/ci/d319-orphans.txt"
+          git config user.email "boundary@users.noreply.github.com"
+          git config user.name "boundary leg"
+          if git fetch -q origin "$BRANCH_OUT"; then git checkout -q -f -B "$BRANCH_OUT" "origin/$BRANCH_OUT"; else git checkout -q -f -B "$BRANCH_OUT"; fi
+          cp -a "$keep/ci/." ci/ 2>/dev/null || true
+          git add -f ci/d319-orphans.txt
+          git commit -q -m "D319 process table on ubuntu-24.04" && git push -q "https://x-access-token:${PSI_TOKEN}@github.com/toolstackdev658/psi-kernel.git" "HEAD:refs/heads/${BRANCH_OUT}" && echo pushed || echo "nothing to push"
+          exit 0
